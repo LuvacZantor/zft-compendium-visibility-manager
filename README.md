@@ -1,0 +1,1 @@
+# zft-compendium-visibility-manager
