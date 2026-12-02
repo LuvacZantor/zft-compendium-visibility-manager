@@ -1,0 +1,257 @@
+.zft-cvm .window-content {
+    padding: 0.75rem;
+    overflow: hidden;
+}
+
+.zft-cvm-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    height: 100%;
+}
+
+.zft-view-mode,
+.zft-toolbar,
+.zft-summary,
+.zft-action-bar,
+.zft-restore {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.zft-view-mode {
+    justify-content: flex-start;
+}
+
+.zft-view-label {
+    font-weight: 700;
+}
+
+.zft-view-mode button {
+    width: auto;
+}
+
+.zft-view-mode button.active {
+    outline: 2px solid var(--color-border-highlight);
+    outline-offset: -2px;
+    font-weight: 700;
+}
+
+.zft-toolbar .zft-search {
+    min-width: 320px;
+    flex: 1;
+}
+
+.zft-summary {
+    padding: 0.45rem 0.65rem;
+    border: 1px solid var(--color-border-light-2);
+    border-radius: 4px;
+}
+
+.zft-summary span {
+    margin-right: 1rem;
+}
+
+.zft-action-bar {
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+.zft-action-group {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.zft-help-strip {
+    padding: 0.5rem 0.65rem;
+    border-left: 3px solid var(--color-border-highlight);
+    background: rgba(127, 127, 127, 0.08);
+    font-size: 0.9em;
+}
+
+.zft-import-label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 28px;
+    padding: 0 0.6rem;
+    border: 1px solid var(--color-border-light-2);
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.zft-import-label input {
+    display: none;
+}
+
+.zft-table-wrap {
+    overflow: auto;
+    flex: 1;
+    border: 1px solid var(--color-border-light-2);
+}
+
+.zft-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.zft-table thead {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: var(--color-bg-option);
+}
+
+.zft-table th,
+.zft-table td {
+    padding: 0.45rem;
+    vertical-align: top;
+    border-bottom: 1px solid var(--color-border-light-2);
+}
+
+.zft-table th:nth-child(2) {
+    min-width: 260px;
+}
+
+.zft-flat-table th:nth-child(3) {
+    min-width: 155px;
+}
+
+.zft-table th:last-child {
+    min-width: 250px;
+}
+
+.zft-select-col {
+    width: 34px;
+    text-align: center;
+}
+
+.zft-muted {
+    opacity: 0.7;
+    font-size: 0.82em;
+    overflow-wrap: anywhere;
+}
+
+.zft-current-cell,
+.zft-desired-cell {
+    white-space: nowrap;
+}
+
+.zft-permission-pair,
+.zft-policy-line {
+    display: grid;
+    grid-template-columns: 20px minmax(108px, 1fr);
+    gap: 0.35rem;
+    align-items: center;
+    margin-bottom: 0.3rem;
+}
+
+.zft-role {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    width: 20px;
+    height: 20px;
+    font-weight: 700;
+    border: 1px solid var(--color-border-light-2);
+    border-radius: 3px;
+}
+
+.zft-policy-select,
+.zft-package-policy-select {
+    width: 100%;
+    min-width: 112px;
+}
+
+.zft-status {
+    display: inline-block;
+    padding: 0.2rem 0.45rem;
+    border: 1px solid var(--color-border-light-2);
+    border-radius: 999px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.zft-status-pending {
+    outline: 1px solid currentColor;
+}
+
+.zft-status-compliant {
+    opacity: 0.9;
+}
+
+.zft-status-unmanaged {
+    opacity: 0.65;
+}
+
+.zft-row-actions {
+    white-space: normal;
+}
+
+.zft-row-actions button {
+    width: auto;
+    margin-right: 0.25rem;
+    margin-bottom: 0.25rem;
+}
+
+.zft-selected-row {
+    outline: 1px solid var(--color-border-highlight);
+    outline-offset: -1px;
+}
+
+.zft-package-row {
+    background: rgba(127, 127, 127, 0.10);
+    border-top: 2px solid var(--color-border-light-2);
+}
+
+.zft-package-row td {
+    vertical-align: middle;
+}
+
+.zft-package-toggle {
+    width: 28px;
+    min-width: 28px;
+    margin-right: 0.35rem;
+    padding: 0;
+}
+
+.zft-package-name {
+    font-size: 1.05em;
+}
+
+.zft-package-count {
+    margin-left: 0.5rem;
+    opacity: 0.7;
+}
+
+.zft-package-summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(80px, max-content));
+    gap: 0.2rem 0.7rem;
+    font-size: 0.9em;
+}
+
+.zft-package-policy {
+    min-width: 160px;
+}
+
+.zft-package-actions {
+    min-width: 290px;
+}
+
+.zft-package-child td:nth-child(2) {
+    padding-left: 1.6rem;
+}
+
+.zft-package-child {
+    background: rgba(127, 127, 127, 0.025);
+}
+
+.zft-empty {
+    text-align: center;
+    padding: 2rem !important;
+}

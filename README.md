@@ -1,67 +1,145 @@
 # ZFT Compendium Visibility Manager
 
-## Development standards
+Current V14 development checkpoint: 14.0.0-dev.2.
 
-Zantor's Realms maintains its authoritative Foundry module development, validation, compatibility, and release policies in a centrally managed, private ZFT standards repository. New feature development is **Foundry V14-first**; the existing version numbers, supported environments, and release history documented here remain unchanged. This documentation notice does not imply V14 compatibility for a previously V13-only build.
+GM-only compendium visibility policy manager targeting Foundry 14.371. This is a
+locally validated build accepted by the owner for initial V14 use on December 2,
+2026. Broader acceptance cases remain pending. The
+manifest intentionally has no verified field. The module is system independent;
+the migration test environment uses D&D5e 6.1.1 without adding it as a dependency.
 
+Authoritative development and release instructions:
+[LuvacZantor/zft-standards](https://github.com/LuvacZantor/zft-standards/blob/main/PROJECT-INSTRUCTIONS.md).
+Source baseline: develop-v14 at 813d4b63fca5343864bafebc1689f2f6eb6c808f (V13 1.1.3).
+Active V14 branch: develop-v14. This checkpoint commits the accepted development
+source; main retains V13. No stable release, tag or main promotion is implied.
+See [acceptance evidence and remaining checks](docs/VALIDATION.md).
 
-Foundry VTT V13 GM-only compendium visibility policy manager.
-
-## Version
-1.1.3
+Accepted manual ZIP: zft-compendium-visibility-manager-v14.0.0-dev.2.zip,
+SHA-256 3a1257966de4a25cac6b7472b9ddb0850987ac71e9846278b0184c152207b458.
+Runtime, tests and protected references match that delivered ZIP. README/handoff/
+validation/test-plan notes were updated after acceptance; the accepted ZIP was
+not rebuilt or replaced. BUILD-PROVENANCE.json records the original build-time
+state, including its then-uncommitted source, rather than current branch status.
 
 ## Features
-- Reads all `game.packs`
-- Manages only PLAYER and TRUSTED role visibility
-- Leaves ASSISTANT and GAMEMASTER ownership untouched
-- Per-pack policy: Unmanaged / INHERIT / NONE / LIMITED / OBSERVER / OWNER
-- Search and filters
-- Hide/unmanage filtered packs
-- Dry-run
-- Automatic pre-apply snapshots
-- Restore snapshots
-- Policy JSON import/export
-- Optional enforcement on `ready`
-- Public GM API: `globalThis.ZFTCompendiumVisibility`
 
-## Installation
-Copy the `zft-compendium-visibility-manager` directory into:
+- Package and Flat views, expandable packages, search and filters.
+- Per-pack PLAYER/TRUSTED policy: No Policy, INHERIT, NONE, LIMITED, OBSERVER, OWNER.
+- Package controls, child overrides, selection, staged Set Hidden/Remove Policy.
+- Stage Only, row Apply, Apply Selected, Apply Package and Apply All Pending.
+- Read-only dry run; automatic pre-apply and pre-restore permission snapshots.
+- Snapshot restore, policy JSON import/export and optional ready enforcement.
+- GM-only Open Compendium Manager action in the optional ZFT Tools toolbar.
+- Search keeps focus/caret during refresh; list scrolling survives selection/actions.
+- Existing GM console API; no required third-party modules.
 
-`FoundryVTT/Data/modules/`
+## Install and test
 
-Restart Foundry, enable **ZFT Compendium Visibility Manager** in the world, then open:
+Extract zft-compendium-visibility-manager-v14.0.0-dev.2.zip into the V14
+user-data Data/modules directory, producing:
 
-**Game Settings -> Configure Settings -> Module Settings -> ZFT Compendium Visibility Manager -> Open Manager**
+```text
+Data/modules/zft-compendium-visibility-manager/module.json
+```
 
-## Safety Model
-The module never edits compendium documents. It only calls the Foundry V13
-`CompendiumCollection.configure({ ownership })` API for managed packs.
+Discover/enable the module in V14 and reload as needed for manual installation.
+Open ZFT Tools -> shield icon, Open Compendium Manager (GM only), or
+Configure Settings -> ZFT Compendium Visibility Manager -> Open Manager.
+Use a V14-only test world and a disposable pack. Leave automatic enforcement OFF
+for the first test. Existing stored settings are preserved, including a previous
+ON value, so check an existing world's configuration before loading it.
 
-By default:
-- no packs are managed
-- enforcement is OFF
-- nothing changes until the GM explicitly applies a policy
-- an automatic snapshot is made before each apply/restore
+[First test and full acceptance checklist](docs/V14-TEST-PLAN.md).
+Use the row Apply control when testing one pack. A UI filter does not limit
+Apply All Pending. Snapshot restore covers all available packs recorded in the
+snapshot; it does not change saved policy.
 
-## Suggested first test
-1. Enable the module.
-2. Open Manager.
-3. Filter to one harmless test pack.
-4. Set PLAYER/TRUSTED to NONE.
-5. Run Dry Run.
-6. Verify console logs.
-7. Apply Policy.
-8. Log in with a normal player and verify the pack is no longer visible.
-9. Restore the automatic snapshot and verify visibility returns.
+## Permission and persistence model
+
+The module uses native CompendiumCollection.configure({ ownership }). It never
+edits contained documents, Actors, Items, Activities, assets or pack content. Only
+explicitly managed PLAYER/TRUSTED values change. Current Assistant configuration
+is preserved, GAMEMASTER is omitted from writes, and native Foundry permissions
+remain authoritative. Foundry's isGM also includes Assistant users, as before.
+
+World settings retain the original namespace and keys: policy, snapshots and
+enforceOnReady. Defaults remain empty policy and enforcement OFF. Existing
+snapshots retain their IDs, labels, timestamps, provenance and full role records.
+The original ten-snapshot storage cap remains in effect. Restore uses only
+PLAYER/TRUSTED from those records and reports skipped/missing packs.
+
+Choosing a row policy or Set Hidden stages settings. Stage Only saves package
+choices without changing permissions. Apply Package previews current choices,
+then stages/applies after confirmation; Cancel/X/Escape leave those package
+choices unsaved. Import replaces saved policy only after validation and an
+explicit replacement confirmation; legacy raw-policy files remain supported.
+None of these staging/import operations edits live pack permissions.
+
+Automatic enforcement is performed by the native active GM when enabled. Local
+mutation operations are serialized. This does not provide distributed locking
+between concurrent manual clients or duplicate windows using the same GM account.
+See the live multi-client tests before enabling enforcement for routine use.
 
 ## Console API
+
 ```js
 ZFTCompendiumVisibility.open();
 ZFTCompendiumVisibility.diff();
 await ZFTCompendiumVisibility.snapshot("Before manual changes");
 await ZFTCompendiumVisibility.apply();
+await ZFTCompendiumVisibility.restore("snapshot-id");
 ZFTCompendiumVisibility.exportPolicy();
 ```
+
+The existing apply({ snapshot: false }) option remains available for deliberate
+API use. The standard UI keeps automatic snapshots. Apply returns the original
+per-pack result array; restore additionally returns an attempted/succeeded/failed
+summary with skipped packs and results. Diff retains its existing object shape.
+
+## Build and provenance
+
+Run python3 tools/build.py with Python 3 and Node 24. No npm/pip setup is needed.
+The complete manual ZIP includes runtime code, docs, tests, build recipe and
+byte-preserved V13 files under reference/v13-1.1.3/. That reference is not loaded.
+BUILD-PROVENANCE.json records source hashes and target pins. See
+[development handoff](docs/DEVELOPMENT_HANDOFF.md) and
+[validation limitations](docs/VALIDATION.md). The build emits an external JSON
+report with archive hash, file hashes, protected-source checks, CSS/HTML checks,
+and tests run from source and the extracted ZIP.
+
+Root LICENSE and stylesheet are unchanged. Module ID, settings, API names,
+pack identities, content and V13 source/history are preserved. Binary rollback
+does not undo changed permissions; retain a tested V14 state backup and use
+verified permission snapshots or recorded native settings when restoring state.
+
+## 14.0.0-dev.2
+
+- Added GM-only Open Compendium Manager to enabled ZFT Tools via its registerTool
+  API. The existing Settings/console entry remains available without Tools.
+- Search redraws after a short typing pause and preserves focus, selection/caret
+  and the latest text. It does not take focus back after choosing another control.
+- List refreshes preserve vertical/horizontal scrolling and existing selections,
+  including after Set Hidden and policy actions.
+- Composition input is not interrupted; pending search work is cancelled on close.
+- No policy, snapshot, permission, theme or V13-reference migrations.
+- Added focused UI/Tools regression coverage. Owner accepted initial operation;
+  the full live acceptance matrix remains incomplete.
+
+## 14.0.0-dev.1
+
+- Initial V14 test conversion; metadata and namespaced policy export.
+- Scoped ownership writes preserve live unmanaged roles and Assistant state.
+- Snapshot restore respects the PLAYER/TRUSTED-only scope and reports outcomes.
+- Cancelled package apply no longer saves choices; validated imports require
+  replacement confirmation and reject unrelated/invalid content before saving.
+- Snapshot history is cloned before saving; failed snapshots prevent pack writes.
+- Local mutation queue, active-GM enforcement and changed-policy confirmation guards.
+- Package table column alignment and async UI error reporting corrected.
+- Added regression tests, complete deterministic build recipe and preserved V13 reference.
+- Live Foundry 14.371 acceptance remains pending.
+
+## Historical V13 changelog
 
 ## 1.0.1
 - Fixed the Settings submenu not appearing on Foundry VTT 13.351.

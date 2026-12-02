@@ -1,8 +1,8 @@
-console.log("[ZFT] 🛡️ v1.1.3 | Compendium Visibility Manager loading");
+console.log("[ZFT] 🛡️ v14.0.0-dev.2 | Compendium Visibility Manager loading");
 
 const ZFT_CVM = {
     ID: "zft-compendium-visibility-manager",
-    VERSION: "1.1.3",
+    VERSION: "14.0.0-dev.2",
     SETTINGS: {
         POLICY: "policy",
         SNAPSHOTS: "snapshots",
@@ -10,6 +10,32 @@ const ZFT_CVM = {
     },
     ROLES: ["PLAYER", "TRUSTED"],
     LEVELS: ["INHERIT", "NONE", "LIMITED", "OBSERVER", "OWNER"],
+    _mutationTail: Promise.resolve(),
+
+    // Serialize this client's writes. Native permissions still govern every write.
+    queueMutation(operation) {
+        const task = this._mutationTail.then(operation);
+        this._mutationTail = task.catch(() => {});
+        return task;
+    },
+
+    managedOwnership(ownership = {}) {
+        if (!ownership || typeof ownership !== "object" || Array.isArray(ownership)) {
+            throw new Error("Ownership must be an object of role levels.");
+        }
+        return Object.fromEntries(this.ROLES
+            .filter(role => Object.hasOwn(ownership, role) && ownership[role] != null)
+            .map(role => [role, ownership[role]]));
+    },
+
+    updatePolicy(updater) {
+        return this.queueMutation(async () => {
+            const next = this.clone(this.getPolicy());
+            updater(next);
+            await this.setPolicy(next);
+            return next;
+        });
+    },
 
     log(stage, ...args) {
         console.log(`[ZFT] ${stage} v${this.VERSION} |`, ...args);
@@ -30,6 +56,37 @@ const ZFT_CVM = {
             return false;
         }
         return true;
+    },
+
+    openManager() {
+        if (!this.assertGM()) return;
+        return new ZFTCompendiumVisibilityApp().render({ force: true });
+    },
+
+    registerToolsButton() {
+        if (!game.user?.isGM) return false;
+        try {
+            const tools = game.modules?.get("zft-tools");
+            if (!tools?.active || typeof tools.api?.registerTool !== "function") {
+                this.log("🔌 Tools", "Optional ZFT Tools unavailable; Settings manager remains available.");
+                return false;
+            }
+            const registered = tools.api.registerTool(this.ID, {
+                name: "zft-compendium-manager",
+                title: "Open Compendium Manager",
+                icon: "fa-solid fa-shield-halved",
+                button: true,
+                visible: true,
+                gmOnly: true,
+                onChange: () => this.openManager()
+            });
+            if (!registered) this.warn("⚠️ Tools", "Open Manager button registration was rejected.");
+            else this.log("🔌 Tools", "GM-only Open Compendium Manager button registered.");
+            return registered === true;
+        } catch (error) {
+            this.warn("⚠️ Tools", "Could not register Open Manager; use the Settings entry.", error);
+            return false;
+        }
     },
 
     clone(value) {
@@ -57,7 +114,8 @@ const ZFT_CVM = {
          *
          * Preserve every currently configured role exactly as Foundry reports
          * it, remove GAMEMASTER from the write payload, then override only
-         * roles explicitly supplied by ZFT.
+         * PLAYER/TRUSTED roles explicitly supplied by ZFT. Snapshot records
+         * retain other roles for history, but never authorize changing them.
          */
         const payload = {};
 
@@ -71,9 +129,7 @@ const ZFT_CVM = {
             payload[role] = level;
         }
 
-        for (const [role, level] of Object.entries(desiredOwnership ?? {})) {
-            if (role === "GAMEMASTER") continue;
-            if (level == null) continue;
+        for (const [role, level] of Object.entries(this.managedOwnership(desiredOwnership))) {
 
             if (!valid.has(level)) {
                 throw new Error(`Invalid desired ${role} ownership level: ${level}`);
@@ -114,6 +170,7 @@ const ZFT_CVM = {
     },
 
     async setPolicy(policy) {
+        if (!this.assertGM()) throw new Error("A GM is required to change visibility policy.");
         await game.settings.set(this.ID, this.SETTINGS.POLICY, policy ?? {});
     },
 
@@ -122,6 +179,7 @@ const ZFT_CVM = {
     },
 
     async setSnapshots(snapshots) {
+        if (!this.assertGM()) throw new Error("A GM is required to save visibility snapshots.");
         await game.settings.set(this.ID, this.SETTINGS.SNAPSHOTS, snapshots ?? []);
     },
 
@@ -141,10 +199,15 @@ const ZFT_CVM = {
         };
     },
 
-    async createSnapshot(label = "Manual snapshot") {
+    createSnapshot(label = "Manual snapshot") {
+        return this.queueMutation(() => this._createSnapshot(label));
+    },
+
+    async _createSnapshot(label = "Manual snapshot") {
         if (!this.assertGM()) return null;
 
-        const snapshots = this.getSnapshots();
+        const snapshots = this.clone(this.getSnapshots());
+        if (!Array.isArray(snapshots)) throw new Error("Stored snapshot history is invalid; no changes were saved.");
         const snapshot = this.buildSnapshot(label);
 
         snapshots.unshift(snapshot);
@@ -249,7 +312,14 @@ const ZFT_CVM = {
         };
     },
 
-    async applyCollections(collections, { snapshot = true, label = "Automatic pre-apply snapshot" } = {}) {
+    applyCollections(collections, options = {}) {
+        return this.queueMutation(() => this._applyCollections(collections, options));
+    },
+
+    async _applyCollections(collections, {
+        snapshot = true, label = "Automatic pre-apply snapshot",
+        policy = this.clone(this.getPolicy()), stagePolicy = false, expectedPolicy
+    } = {}) {
         if (!this.assertGM()) {
             return {
                 attempted: 0,
@@ -260,10 +330,24 @@ const ZFT_CVM = {
             };
         }
 
+        if (expectedPolicy !== undefined && JSON.stringify(this.getPolicy()) !== JSON.stringify(expectedPolicy)) {
+            throw new Error("Visibility policy changed while confirming. Review the current policy and try again.");
+        }
+
         const uniqueCollections = [...new Set(collections ?? [])];
         const diffs = uniqueCollections
-            .map(collection => this.buildEntryDiff(collection))
+            .map(collection => this.buildEntryDiff(collection, policy))
             .filter(Boolean);
+
+        // Preserve only explicitly managed roles, not a stale full ownership getter.
+        const desired = new Map(diffs.map(change => [change.collection,
+            this.managedOwnership(policy[change.collection])]));
+
+        if (diffs.length && snapshot) await this._createSnapshot(label);
+        if (expectedPolicy !== undefined && JSON.stringify(this.getPolicy()) !== JSON.stringify(expectedPolicy)) {
+            throw new Error("Visibility policy changed while saving the snapshot. Review it and try again.");
+        }
+        if (stagePolicy) await this.setPolicy(policy);
 
         if (!diffs.length) {
             ui.notifications?.info("ZFT: No selected compendium changes are required.");
@@ -278,15 +362,11 @@ const ZFT_CVM = {
             };
         }
 
-        if (snapshot) {
-            await this.createSnapshot(label);
-        }
-
         this.log("🛠️ Apply selected", `Applying ${diffs.length} pack change(s)`);
 
         const results = [];
         for (const change of diffs) {
-            results.push(await this.applyOwnership(change.collection, change.desired));
+            results.push(await this.applyOwnership(change.collection, desired.get(change.collection)));
         }
 
         const failures = results.filter(result => !result.ok);
@@ -321,11 +401,12 @@ const ZFT_CVM = {
             );
         }
 
-        ui.compendium?.render?.(true);
+        ui.compendium?.render?.({ force: true });
         return summary;
     },
 
     async applyOwnership(collection, ownership) {
+        if (!this.assertGM()) return { ok: false, collection, reason: "permission-denied" };
         const pack = game.packs.get(collection);
 
         if (!pack) {
@@ -373,9 +454,12 @@ const ZFT_CVM = {
                 expectedTrusted == null ||
                 after.TRUSTED === expectedTrusted;
 
-            if (!playerMatches || !trustedMatches) {
+            const assistantMatches = after.ASSISTANT === before.ASSISTANT;
+
+            if (!playerMatches || !trustedMatches || !assistantMatches) {
                 const error = new Error(
-                    `Post-write verification failed: PLAYER=${after.PLAYER}, TRUSTED=${after.TRUSTED}`
+                    `Post-write verification failed: PLAYER=${after.PLAYER}, TRUSTED=${after.TRUSTED}, ` +
+                    `ASSISTANT=${after.ASSISTANT} (preserve ${before.ASSISTANT})`
                 );
 
                 this.error(
@@ -387,6 +471,7 @@ const ZFT_CVM = {
                             TRUSTED: expectedTrusted
                         },
                         payload,
+                        preservedAssistant: before.ASSISTANT,
                         actual: after
                     },
                     error
@@ -437,10 +522,20 @@ const ZFT_CVM = {
         }
     },
 
-    async applyPolicy({ snapshot = true } = {}) {
-        if (!this.assertGM()) return;
+    applyPolicy(options = {}) {
+        return this.queueMutation(() => this._applyPolicy(options));
+    },
 
-        const diff = this.buildDiff();
+    async _applyPolicy({ snapshot = true, policy = this.clone(this.getPolicy()), expectedPolicy, enforcement = false } = {}) {
+        if (!this.assertGM()) return;
+        if (enforcement && game.users.activeGM?.id !== game.user.id) return;
+
+        if (expectedPolicy !== undefined && JSON.stringify(this.getPolicy()) !== JSON.stringify(expectedPolicy)) {
+            throw new Error("Visibility policy changed while confirming. Review the current policy and try again.");
+        }
+        const diff = this.buildDiff(policy);
+        const desired = new Map(diff.map(change => [change.collection,
+            this.managedOwnership(policy[change.collection])]));
 
         if (!diff.length) {
             ui.notifications?.info("ZFT: No compendium visibility changes are required.");
@@ -449,14 +544,18 @@ const ZFT_CVM = {
         }
 
         if (snapshot) {
-            await this.createSnapshot("Automatic pre-apply snapshot");
+            await this._createSnapshot("Automatic pre-apply snapshot");
+        }
+        if (enforcement && game.users.activeGM?.id !== game.user.id) return;
+        if (expectedPolicy !== undefined && JSON.stringify(this.getPolicy()) !== JSON.stringify(expectedPolicy)) {
+            throw new Error("Visibility policy changed while saving the snapshot. Review it and try again.");
         }
 
         this.log("🛠️ Apply", `Applying ${diff.length} pack changes`);
 
         const results = [];
         for (const change of diff) {
-            results.push(await this.applyOwnership(change.collection, change.desired));
+            results.push(await this.applyOwnership(change.collection, desired.get(change.collection)));
         }
 
         const failed = results.filter(r => !r.ok);
@@ -469,43 +568,61 @@ const ZFT_CVM = {
             this.log("✅ Apply complete", `${results.length} pack(s) updated successfully`);
         }
 
-        ui.compendium?.render?.(true);
+        ui.compendium?.render?.({ force: true });
         return results;
     },
 
-    async restoreSnapshot(snapshotId) {
+    restoreSnapshot(snapshotId) {
+        return this.queueMutation(() => this._restoreSnapshot(snapshotId));
+    },
+
+    async _restoreSnapshot(snapshotId) {
         if (!this.assertGM()) return;
 
-        const snapshot = this.getSnapshots().find(s => s.id === snapshotId);
-        if (!snapshot) {
+        const stored = this.getSnapshots().find(s => s.id === snapshotId);
+        if (!stored) {
             ui.notifications?.error("ZFT: Snapshot not found.");
             this.error("❌ Restore", "Snapshot not found", snapshotId);
             return;
         }
+        const snapshot = this.clone(stored);
 
-        await this.createSnapshot(`Automatic pre-restore snapshot (${snapshot.label})`);
+        if (!snapshot.packs || typeof snapshot.packs !== "object" || Array.isArray(snapshot.packs)) {
+            throw new Error("Snapshot has no valid pack records; nothing was restored.");
+        }
+        await this._createSnapshot(`Automatic pre-restore snapshot (${snapshot.label})`);
 
         const changes = Object.entries(snapshot.packs ?? {});
         this.log("♻️ Restore", `Restoring ${changes.length} pack ownership records from "${snapshot.label}"`);
 
         const results = [];
+        const skipped = [];
         for (const [collection, ownership] of changes) {
             if (!game.packs.has(collection)) {
                 this.warn("⚠️ Restore skip", `Pack no longer exists: ${collection}`);
+                skipped.push({ collection, reason: "missing" });
                 continue;
             }
             results.push(await this.applyOwnership(collection, ownership));
         }
 
         const failed = results.filter(r => !r.ok);
+        const succeeded = results.length - failed.length;
+        const summary = { attempted: results.length, succeeded, failed: failed.length, skipped, results, failures: failed };
+        const message = `${succeeded}/${results.length} pack(s) restored; ${failed.length} failed; ${skipped.length} skipped.`;
         if (failed.length) {
-            ui.notifications?.error(`ZFT: Restore completed with ${failed.length} failure(s).`);
+            ui.notifications?.error(`ZFT: ${message}`);
+            this.error("❌ Restore complete", message, summary);
+        } else if (skipped.length) {
+            ui.notifications?.warn(`ZFT: ${message}`);
+            this.warn("⚠️ Restore complete", message, summary);
         } else {
             ui.notifications?.info(`ZFT: Restored snapshot "${snapshot.label}".`);
+            this.log("✅ Restore complete", message);
         }
 
-        ui.compendium?.render?.(true);
-        this.log("✅ Restore complete", snapshot.label);
+        ui.compendium?.render?.({ force: true });
+        return summary;
     },
 
     exportPolicy() {
@@ -518,7 +635,7 @@ const ZFT_CVM = {
             policy: this.getPolicy()
         };
 
-        saveDataToFile(
+        foundry.utils.saveDataToFile(
             JSON.stringify(payload, null, 2),
             "application/json",
             `zft-cvm-policy-${Date.now()}.json`
@@ -527,43 +644,75 @@ const ZFT_CVM = {
         this.log("💾 Export", `${Object.keys(payload.policy).length} policy entries exported`);
     },
 
-    async importPolicy(file) {
-        if (!this.assertGM() || !file) return;
-
-        try {
-            const text = await file.text();
-            const parsed = JSON.parse(text);
-            const incoming = parsed?.policy ?? parsed;
-
-            if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
-                throw new Error("Policy JSON must contain an object.");
-            }
-
-            const clean = {};
-            for (const [collection, ownership] of Object.entries(incoming)) {
-                if (!ownership || typeof ownership !== "object") continue;
-
-                const entry = {};
-                for (const role of this.ROLES) {
-                    const level = ownership[role];
-                    if (this.LEVELS.includes(level)) entry[role] = level;
-                }
-
-                if (Object.keys(entry).length) clean[collection] = entry;
-            }
-
-            await this.setPolicy(clean);
-            this.log("📥 Import", `${Object.keys(clean).length} policy entries imported`);
-            ui.notifications?.info(`ZFT: Imported ${Object.keys(clean).length} policy entries.`);
-            ZFTCompendiumVisibilityApp.instance?.render(true);
-        } catch (error) {
-            this.error("❌ Import", error);
-            ui.notifications?.error(`ZFT: Policy import failed: ${error.message}`);
+    validatePolicy(parsed) {
+        const isRecord = value => value && typeof value === "object" && !Array.isArray(value);
+        if (!isRecord(parsed)) throw new Error("Policy JSON must contain an object.");
+        if (Object.hasOwn(parsed, "module") && parsed.module !== this.ID) {
+            throw new Error("This policy belongs to a different module.");
         }
+        const incoming = Object.hasOwn(parsed, "policy") ? parsed.policy : parsed;
+        if (!isRecord(incoming)) throw new Error("Policy must be an object of compendium records.");
+
+        const entries = [];
+        for (const [collection, ownership] of Object.entries(incoming)) {
+            if (!collection.trim() || ["__proto__", "constructor", "prototype"].includes(collection) || !isRecord(ownership)) {
+                throw new Error(`Invalid policy record: ${collection}`);
+            }
+            for (const role of this.ROLES) {
+                if (Object.hasOwn(ownership, role) && !this.LEVELS.includes(ownership[role])) {
+                    throw new Error(`Invalid ${role} policy in ${collection}: ${ownership[role]}`);
+                }
+            }
+            const managed = this.managedOwnership(ownership);
+            if (!Object.keys(managed).length) throw new Error(`No PLAYER/TRUSTED policy in ${collection}.`);
+            for (const [role, level] of Object.entries(managed)) {
+                if (!this.LEVELS.includes(level)) throw new Error(`Invalid ${role} policy in ${collection}: ${level}`);
+            }
+            entries.push([collection, managed]);
+        }
+        return Object.fromEntries(entries);
+    },
+
+    importPolicy(file) {
+        return this.queueMutation(async () => {
+            if (!this.assertGM() || !file) return;
+            try {
+                const clean = this.validatePolicy(JSON.parse(await file.text()));
+                const before = this.clone(this.getPolicy());
+                const count = Object.keys(clean).length;
+                const removed = Object.keys(before).filter(id => !Object.hasOwn(clean, id)).length;
+                const confirmed = await foundry.applications.api.DialogV2.confirm({
+                    window: { title: "Replace Compendium Visibility Policy?" },
+                    rejectClose: false,
+                    modal: true,
+                    content: `<p>Import ${count} policy record(s), replacing ${Object.keys(before).length} current record(s).</p>` +
+                        `<p>${removed} existing record(s) will be removed from policy. Pack permissions will not change until applied.</p>`,
+                    yes: { label: "Replace Policy" },
+                    no: { label: "Cancel" }
+                });
+                if (!confirmed) return { cancelled: true, imported: 0 };
+                if (JSON.stringify(this.getPolicy()) !== JSON.stringify(before)) {
+                    throw new Error("Visibility policy changed while confirming. Review it and import again.");
+                }
+                await this.setPolicy(clean);
+                this.log("📥 Import", `${count} policy entries imported`);
+                ui.notifications?.info(`ZFT: Imported ${count} policy entries.`);
+                ZFTCompendiumVisibilityApp.instance?.render({ force: true });
+                return { imported: count, removed };
+            } catch (error) {
+                this.error("❌ Import", error);
+                ui.notifications?.error(`ZFT: Policy import failed: ${error.message}`);
+                return { imported: 0, error: error.message };
+            }
+        });
     },
 
     async enforcePolicy() {
         if (!this.assertGM()) return;
+        if (game.users.activeGM?.id !== game.user.id) {
+            this.log("👤 Enforcement", "Skipped: this client is not the active GM.");
+            return;
+        }
 
         const diff = this.buildDiff();
 
@@ -573,7 +722,7 @@ const ZFT_CVM = {
         }
 
         this.log("🔒 Enforcement", `${diff.length} drifted pack(s) detected`);
-        await this.applyPolicy({ snapshot: true });
+        await this.applyPolicy({ snapshot: true, enforcement: true });
     }
 };
 
@@ -606,6 +755,8 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         this.viewMode = "PACKAGE";
         this.selected = new Set();
         this.expandedPackages = new Set();
+        this._searchTimer = null;
+        this._searchComposing = false;
     }
 
     _escape(value) {
@@ -780,7 +931,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         const groups = this._groupEntries(entries);
 
         if (!groups.length) {
-            return `<tr><td colspan="8" class="zft-empty">No compendiums match the current filters.</td></tr>`;
+            return `<tr><td colspan="7" class="zft-empty">No compendiums match the current filters.</td></tr>`;
         }
 
         return groups.map(({ packageName, packs }) => {
@@ -817,7 +968,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
                         <strong class="zft-package-name">${packageKey}</strong>
                         <span class="zft-package-count">${packs.length} pack${packs.length === 1 ? "" : "s"}</span>
                     </td>
-                    <td colspan="2">
+                    <td>
                         <div class="zft-package-summary">
                             <span><strong>${summary.exposed}</strong> exposed</span>
                             <span><strong>${summary.hidden}</strong> hidden</span>
@@ -1003,26 +1154,76 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
     }
 
     _replaceHTML(result, content, _options) {
+        // Read the live DOM immediately before replacement: the user may have
+        // typed or scrolled again while an earlier render was pending.
+        const search = content.querySelector(".zft-search");
+        const focused = !!search && search.ownerDocument.activeElement === search;
+        const selection = focused ? {
+            start: search.selectionStart,
+            end: search.selectionEnd,
+            direction: search.selectionDirection
+        } : null;
+        const list = content.querySelector(".zft-table-wrap");
+        const scroll = { top: list?.scrollTop ?? 0, left: list?.scrollLeft ?? 0 };
+
         content.replaceChildren(result);
+
+        const nextSearch = content.querySelector(".zft-search");
+        if (nextSearch) nextSearch.value = this.search;
+        if (focused && nextSearch) {
+            nextSearch.focus({ preventScroll: true });
+            if (Number.isInteger(selection.start) && Number.isInteger(selection.end)) {
+                nextSearch.setSelectionRange(selection.start, selection.end, selection.direction ?? "none");
+            }
+        }
+        const nextList = content.querySelector(".zft-table-wrap");
+        if (nextList) {
+            nextList.scrollTop = scroll.top;
+            nextList.scrollLeft = scroll.left;
+        }
+    }
+
+    _cancelSearchRender() {
+        if (this._searchTimer !== null) clearTimeout(this._searchTimer);
+        this._searchTimer = null;
+    }
+
+    _scheduleSearchRender() {
+        this._cancelSearchRender();
+        if (this._searchComposing) return;
+        this._searchTimer = setTimeout(async () => {
+            this._searchTimer = null;
+            if (!this.rendered) return;
+            try {
+                await this.render({ force: true });
+            } catch (error) {
+                ZFT_CVM.error("❌ Search render", error);
+                ui.notifications?.error(`ZFT: ${error.message}`);
+            }
+        }, 150);
+    }
+
+    async _preClose(options) {
+        this._cancelSearchRender();
+        this._searchComposing = false;
+        await super._preClose(options);
     }
 
     async _confirm(title, content, yesLabel) {
         return foundry.applications.api.DialogV2.confirm({
             window: { title },
             content,
+            rejectClose: false,
+            modal: true,
             yes: { label: yesLabel },
             no: { label: "Cancel" }
         });
     }
 
     async _setPolicyForCollections(collections, updater, logLabel) {
-        const next = ZFT_CVM.clone(ZFT_CVM.getPolicy());
-
-        for (const collection of collections) {
-            updater(next, collection);
-        }
-
-        await ZFT_CVM.setPolicy(next);
+        await ZFT_CVM.updatePolicy(next => {
+            for (const collection of collections) updater(next, collection);
+        });
         ZFT_CVM.log("📝 Policy", logLabel);
         this.render({ force: true });
     }
@@ -1042,41 +1243,60 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
 
         const qs = selector => html.querySelector(selector);
         const qsa = selector => [...html.querySelectorAll(selector)];
+        const listen = (target, type, callback) => target?.addEventListener(type, async event => {
+            try {
+                return await callback(event);
+            } catch (error) {
+                ZFT_CVM.error("❌ UI operation", error);
+                ui.notifications?.error(`ZFT: ${error.message}`);
+            }
+        });
 
-        qs("[data-action='view-package']")?.addEventListener("click", () => {
+        listen(qs("[data-action='view-package']"), "click", () => {
             this.viewMode = "PACKAGE";
             ZFT_CVM.log("🗂️ View", "Switched to Package View");
             this.render({ force: true });
         });
 
-        qs("[data-action='view-flat']")?.addEventListener("click", () => {
+        listen(qs("[data-action='view-flat']"), "click", () => {
             this.viewMode = "FLAT";
             ZFT_CVM.log("📋 View", "Switched to Flat View");
             this.render({ force: true });
         });
 
-        qs(".zft-search")?.addEventListener("input", event => {
+        listen(qs(".zft-search"), "input", event => {
             this.search = event.currentTarget.value;
-            this.render({ force: true });
+            if (!event.isComposing) this._scheduleSearchRender();
         });
 
-        qs(".zft-package-filter")?.addEventListener("change", event => {
+        listen(qs(".zft-search"), "compositionstart", () => {
+            this._searchComposing = true;
+            this._cancelSearchRender();
+        });
+
+        listen(qs(".zft-search"), "compositionend", event => {
+            this._searchComposing = false;
+            this.search = event.currentTarget.value;
+            this._scheduleSearchRender();
+        });
+
+        listen(qs(".zft-package-filter"), "change", event => {
             this.packageFilter = event.currentTarget.value;
             this.render({ force: true });
         });
 
-        qs(".zft-type-filter")?.addEventListener("change", event => {
+        listen(qs(".zft-type-filter"), "change", event => {
             this.typeFilter = event.currentTarget.value;
             this.render({ force: true });
         });
 
-        qs(".zft-visibility-filter")?.addEventListener("change", event => {
+        listen(qs(".zft-visibility-filter"), "change", event => {
             this.visibilityFilter = event.currentTarget.value;
             this.render({ force: true });
         });
 
         for (const button of qsa("[data-action='toggle-package']")) {
-            button.addEventListener("click", event => {
+            listen(button, "click", event => {
                 const packageName = event.currentTarget.closest("[data-package]")?.dataset?.package;
                 if (!packageName) return;
 
@@ -1092,7 +1312,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         }
 
         for (const checkbox of qsa(".zft-package-select")) {
-            checkbox.addEventListener("change", event => {
+            listen(checkbox, "change", event => {
                 const packageName = event.currentTarget.closest("[data-package]")?.dataset?.package;
                 if (!packageName) return;
 
@@ -1110,7 +1330,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         }
 
         for (const checkbox of qsa(".zft-row-select")) {
-            checkbox.addEventListener("change", event => {
+            listen(checkbox, "change", event => {
                 const collection = event.currentTarget.closest("tr")?.dataset?.collection;
                 if (!collection) return;
 
@@ -1122,7 +1342,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
             });
         }
 
-        qs(".zft-select-visible")?.addEventListener("change", event => {
+        listen(qs(".zft-select-visible"), "change", event => {
             const visible = this._filteredEntries().map(entry => entry.collection);
 
             if (event.currentTarget.checked) {
@@ -1135,20 +1355,20 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
             this.render({ force: true });
         });
 
-        qs("[data-action='select-filtered']")?.addEventListener("click", () => {
+        listen(qs("[data-action='select-filtered']"), "click", () => {
             for (const entry of this._filteredEntries()) this.selected.add(entry.collection);
             ZFT_CVM.log("☑️ Selection", `${this.selected.size} pack(s) selected after Select Filtered`);
             this.render({ force: true });
         });
 
-        qs("[data-action='clear-selection']")?.addEventListener("click", () => {
+        listen(qs("[data-action='clear-selection']"), "click", () => {
             this.selected.clear();
             ZFT_CVM.log("☑️ Selection", "Selection cleared");
             this.render({ force: true });
         });
 
         for (const select of qsa(".zft-policy-select")) {
-            select.addEventListener("change", async event => {
+            listen(select, "change", async event => {
                 const row = event.currentTarget.closest("tr");
                 const collection = row?.dataset?.collection;
                 const role = event.currentTarget.dataset.role;
@@ -1156,26 +1376,24 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
 
                 if (!collection || !ZFT_CVM.ROLES.includes(role)) return;
 
-                const next = ZFT_CVM.clone(ZFT_CVM.getPolicy());
-
-                if (value === "UNMANAGED") {
-                    if (next[collection]) {
-                        delete next[collection][role];
-                        if (!Object.keys(next[collection]).length) delete next[collection];
+                await ZFT_CVM.updatePolicy(next => {
+                    if (value === "UNMANAGED") {
+                        if (next[collection]) {
+                            delete next[collection][role];
+                            if (!Object.keys(next[collection]).length) delete next[collection];
+                        }
+                    } else {
+                        next[collection] ??= {};
+                        next[collection][role] = value;
                     }
-                } else {
-                    next[collection] ??= {};
-                    next[collection][role] = value;
-                }
-
-                await ZFT_CVM.setPolicy(next);
+                });
                 ZFT_CVM.log("📝 Policy", `${collection} ${role} => ${value}`);
                 this.render({ force: true });
             });
         }
 
         for (const button of qsa("[data-action='stage-package-policy']")) {
-            button.addEventListener("click", async event => {
+            listen(button, "click", async event => {
                 const row = event.currentTarget.closest("[data-package]");
                 const packageName = row?.dataset?.package;
                 if (!packageName) return;
@@ -1189,15 +1407,13 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
                 }
 
                 const entries = this._packageEntries(packageName);
-                const next = ZFT_CVM.clone(ZFT_CVM.getPolicy());
-
-                for (const entry of entries) {
-                    next[entry.collection] ??= {};
-                    if (player !== "NO_CHANGE") next[entry.collection].PLAYER = player;
-                    if (trusted !== "NO_CHANGE") next[entry.collection].TRUSTED = trusted;
-                }
-
-                await ZFT_CVM.setPolicy(next);
+                await ZFT_CVM.updatePolicy(next => {
+                    for (const entry of entries) {
+                        next[entry.collection] ??= {};
+                        if (player !== "NO_CHANGE") next[entry.collection].PLAYER = player;
+                        if (trusted !== "NO_CHANGE") next[entry.collection].TRUSTED = trusted;
+                    }
+                });
                 ZFT_CVM.log(
                     "📦 Package policy",
                     `${packageName} | ${entries.length} pack(s) staged | PLAYER=${player} TRUSTED=${trusted}`
@@ -1208,7 +1424,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         }
 
         for (const button of qsa("[data-action='hide-package']")) {
-            button.addEventListener("click", async event => {
+            listen(button, "click", async event => {
                 const packageName = event.currentTarget.closest("[data-package]")?.dataset?.package;
                 if (!packageName) return;
 
@@ -1222,7 +1438,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         }
 
         for (const button of qsa("[data-action='remove-package-policy']")) {
-            button.addEventListener("click", async event => {
+            listen(button, "click", async event => {
                 const packageName = event.currentTarget.closest("[data-package]")?.dataset?.package;
                 if (!packageName) return;
 
@@ -1236,7 +1452,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         }
 
         for (const button of qsa("[data-action='apply-package']")) {
-            button.addEventListener("click", async event => {
+            listen(button, "click", async event => {
                 const row = event.currentTarget.closest("[data-package]");
                 const packageName = row?.dataset?.package;
                 if (!packageName) return;
@@ -1255,9 +1471,9 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
                     player !== "NO_CHANGE" ||
                     trusted !== "NO_CHANGE";
 
+                const beforePolicy = ZFT_CVM.clone(ZFT_CVM.getPolicy());
+                const next = ZFT_CVM.clone(beforePolicy);
                 if (hasDirectPackageSelection) {
-                    const next = ZFT_CVM.clone(ZFT_CVM.getPolicy());
-
                     for (const entry of entries) {
                         next[entry.collection] ??= {};
 
@@ -1270,20 +1486,13 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
                         }
                     }
 
-                    await ZFT_CVM.setPolicy(next);
-
-                    ZFT_CVM.log(
-                        "📦 Package apply stage",
-                        `${packageName} | ${entries.length} pack(s) staged automatically | ` +
-                        `PLAYER=${player} TRUSTED=${trusted}`
-                    );
                 }
 
                 const pending = entries
-                    .map(entry => ZFT_CVM.buildEntryDiff(entry.collection))
+                    .map(entry => ZFT_CVM.buildEntryDiff(entry.collection, next))
                     .filter(Boolean);
 
-                if (!pending.length) {
+                if (!pending.length && !hasDirectPackageSelection) {
                     ui.notifications?.info(
                         `ZFT: ${packageName} has no pending compendium changes.`
                     );
@@ -1305,7 +1514,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
                         ? `<p>Current package dropdown selections will be staged automatically before applying.</p>`
                         : `<p>Existing staged child policies will be applied.</p>`
                      }
-                     <p>An automatic snapshot will be created first.</p>`,
+                     <p>An automatic snapshot is created before permission changes.</p>`,
                     "Apply Package"
                 );
 
@@ -1319,10 +1528,13 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
                 }
 
                 const result = await ZFT_CVM.applyCollections(
-                    pending.map(change => change.collection),
+                    entries.map(entry => entry.collection),
                     {
                         snapshot: true,
-                        label: `Automatic pre-package-apply snapshot (${packageName})`
+                        label: `Automatic pre-package-apply snapshot (${packageName})`,
+                        policy: next,
+                        stagePolicy: hasDirectPackageSelection,
+                        expectedPolicy: beforePolicy
                     }
                 );
 
@@ -1344,7 +1556,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         }
 
         for (const button of qsa("[data-action='hide-row']")) {
-            button.addEventListener("click", async event => {
+            listen(button, "click", async event => {
                 const collection = event.currentTarget.closest("tr")?.dataset?.collection;
                 if (!collection) return;
 
@@ -1357,7 +1569,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         }
 
         for (const button of qsa("[data-action='remove-policy']")) {
-            button.addEventListener("click", async event => {
+            listen(button, "click", async event => {
                 const collection = event.currentTarget.closest("tr")?.dataset?.collection;
                 if (!collection) return;
 
@@ -1370,11 +1582,12 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
         }
 
         for (const button of qsa("[data-action='apply-row']")) {
-            button.addEventListener("click", async event => {
+            listen(button, "click", async event => {
                 const collection = event.currentTarget.closest("tr")?.dataset?.collection;
                 if (!collection) return;
 
-                const diff = ZFT_CVM.buildEntryDiff(collection);
+                const policy = ZFT_CVM.clone(ZFT_CVM.getPolicy());
+                const diff = ZFT_CVM.buildEntryDiff(collection, policy);
                 if (!diff) {
                     ui.notifications?.info("ZFT: This compendium has no pending change.");
                     return;
@@ -1392,14 +1605,14 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
 
                 await ZFT_CVM.applyCollections(
                     [collection],
-                    { snapshot: true, label: `Automatic pre-row-apply snapshot (${diff.title})` }
+                    { snapshot: true, label: `Automatic pre-row-apply snapshot (${diff.title})`, policy, expectedPolicy: policy }
                 );
 
                 this.render({ force: true });
             });
         }
 
-        qs("[data-action='hide-selected']")?.addEventListener("click", async () => {
+        listen(qs("[data-action='hide-selected']"), "click", async () => {
             if (!this.selected.size) return;
 
             await this._setPolicyForCollections(
@@ -1409,7 +1622,7 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
             );
         });
 
-        qs("[data-action='remove-selected-policy']")?.addEventListener("click", async () => {
+        listen(qs("[data-action='remove-selected-policy']"), "click", async () => {
             if (!this.selected.size) return;
 
             await this._setPolicyForCollections(
@@ -1419,9 +1632,10 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
             );
         });
 
-        qs("[data-action='apply-selected']")?.addEventListener("click", async () => {
+        listen(qs("[data-action='apply-selected']"), "click", async () => {
+            const policy = ZFT_CVM.clone(ZFT_CVM.getPolicy());
             const pending = [...this.selected]
-                .map(collection => ZFT_CVM.buildEntryDiff(collection))
+                .map(collection => ZFT_CVM.buildEntryDiff(collection, policy))
                 .filter(Boolean);
 
             if (!pending.length) {
@@ -1440,18 +1654,18 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
 
             await ZFT_CVM.applyCollections(
                 pending.map(change => change.collection),
-                { snapshot: true, label: "Automatic pre-selected-apply snapshot" }
+                { snapshot: true, label: "Automatic pre-selected-apply snapshot", policy, expectedPolicy: policy }
             );
 
             this.render({ force: true });
         });
 
-        qs("[data-action='snapshot']")?.addEventListener("click", async () => {
+        listen(qs("[data-action='snapshot']"), "click", async () => {
             await ZFT_CVM.createSnapshot("Manual snapshot");
             this.render({ force: true });
         });
 
-        qs("[data-action='dry-run']")?.addEventListener("click", () => {
+        listen(qs("[data-action='dry-run']"), "click", () => {
             const diff = ZFT_CVM.buildDiff();
 
             console.table(diff.flatMap(change =>
@@ -1469,8 +1683,9 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
             ui.notifications?.info(`ZFT dry run: ${diff.length} pack(s) would change. See console.`);
         });
 
-        qs("[data-action='apply-policy']")?.addEventListener("click", async () => {
-            const diff = ZFT_CVM.buildDiff();
+        listen(qs("[data-action='apply-policy']"), "click", async () => {
+            const policy = ZFT_CVM.clone(ZFT_CVM.getPolicy());
+            const diff = ZFT_CVM.buildDiff(policy);
 
             if (!diff.length) {
                 ui.notifications?.info("ZFT: No pending changes.");
@@ -1489,19 +1704,19 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
                 return;
             }
 
-            await ZFT_CVM.applyPolicy({ snapshot: true });
+            await ZFT_CVM.applyPolicy({ snapshot: true, policy, expectedPolicy: policy });
             this.render({ force: true });
         });
 
-        qs("[data-action='export-policy']")?.addEventListener("click", () => ZFT_CVM.exportPolicy());
+        listen(qs("[data-action='export-policy']"), "click", () => ZFT_CVM.exportPolicy());
 
-        qs(".zft-import-policy")?.addEventListener("change", async event => {
+        listen(qs(".zft-import-policy"), "change", async event => {
             const file = event.currentTarget.files?.[0];
             await ZFT_CVM.importPolicy(file);
             event.currentTarget.value = "";
         });
 
-        qs("[data-action='restore-snapshot']")?.addEventListener("click", async () => {
+        listen(qs("[data-action='restore-snapshot']"), "click", async () => {
             const snapshotId = qs(".zft-snapshot-select")?.value;
             if (!snapshotId) return;
 
@@ -1510,9 +1725,9 @@ class ZFTCompendiumVisibilityApp extends foundry.applications.api.ApplicationV2 
 
             const confirmed = await this._confirm(
                 "Restore Compendium Visibility Snapshot?",
-                `<p>Restore ownership values from:</p>
+                `<p>Restore PLAYER/TRUSTED values for all available packs in:</p>
                  <p><strong>${this._escape(snapshot.label)}</strong><br>${this._escape(snapshot.createdAt)}</p>
-                 <p>A new pre-restore snapshot will be created first.</p>`,
+                 <p>A new pre-restore snapshot will be created first. Assistant permissions and saved policy remain unchanged.</p>`,
                 "Restore Snapshot"
             );
 
@@ -1593,7 +1808,7 @@ Hooks.once("ready", () => {
     if (!game.user?.isGM) return;
 
     globalThis.ZFTCompendiumVisibility = {
-        open: () => new ZFTCompendiumVisibilityApp().render(true),
+        open: () => ZFT_CVM.openManager(),
         diff: () => ZFT_CVM.buildDiff(),
         snapshot: label => ZFT_CVM.createSnapshot(label),
         apply: options => ZFT_CVM.applyPolicy(options),
@@ -1602,4 +1817,5 @@ Hooks.once("ready", () => {
     };
 
     ZFT_CVM.log("🔌 API", "globalThis.ZFTCompendiumVisibility registered");
+    ZFT_CVM.registerToolsButton();
 });

@@ -1,0 +1,171 @@
+{
+  "module": "zft-compendium-visibility-manager",
+  "version": "14.0.0-dev.2",
+  "baseBranch": "develop-v14",
+  "baseCommit": "813d4b63fca5343864bafebc1689f2f6eb6c808f",
+  "lastSourceCommit": "519b336c272fa57778b989ea79f3b6fb94324456",
+  "sourceState": "Local uncommitted candidate; remote main and develop-v14 unchanged",
+  "target": {
+    "foundry": "14.371",
+    "node": "24.22.3",
+    "system": "dnd5e",
+    "systemVersion": "6.1.1",
+    "moduleDependencies": [],
+    "migrationStack": {
+      "DAE": "14.6.10",
+      "Midi-QOL": "14.7.1",
+      "CAT": "0.1.11",
+      "CPR": "2.1.11 V14 beta",
+      "SocketLib": "1.1.4",
+      "libWrapper": "1.13.5.1"
+    }
+  },
+  "protectedReferenceRoot": "reference/v13-1.1.3",
+  "protectedFiles": [
+    {
+      "path": "LICENSE",
+      "bytes": 1069,
+      "lines": 21,
+      "gitBlob": "bd94e2af2e17272c2afb446f315a44926602362c",
+      "sha256": "b1e011e213bf927fda561cb53f79c6790c411393a1d3f7db027461af95ac45c6",
+      "classification": "LEGAL-REQUIRED"
+    },
+    {
+      "path": "README.md",
+      "bytes": 5399,
+      "lines": 119,
+      "gitBlob": "f94992524197cbff2f8e10697bb7062b848a641b",
+      "sha256": "bf5c652e9aad9946cbb03cce5726a4e914aa3cc0ed0e82c63306d191b5092820",
+      "classification": "SOURCE-ONLY"
+    },
+    {
+      "path": "module.json",
+      "bytes": 508,
+      "lines": 22,
+      "gitBlob": "f77bb10779bb6607091e918c642630b686edf455",
+      "sha256": "42340737e637a347ca22c191d8c66393004392d4179bbd76e15a5a0a935f9b2f",
+      "classification": "RUNTIME-REQUIRED"
+    },
+    {
+      "path": "scripts/main.js",
+      "bytes": 61438,
+      "lines": 1605,
+      "gitBlob": "05311fa65cd04c2f8b091de78b8d579c2f97a4bb",
+      "sha256": "fff478b8f7bf155702c4bbc3f365f527057d0099cb5ff6eccde3ff2ff30b5ed4",
+      "classification": "RUNTIME-REQUIRED"
+    },
+    {
+      "path": "styles/zft-cvm.css",
+      "bytes": 4254,
+      "lines": 257,
+      "gitBlob": "269c3e7d54a8ea5a00aa9c0fbec9e6f74e40f23a",
+      "sha256": "14e1f911fcb6b1e2c1fc85387d02bb22dcb6d980fe848159b2be550120b26825",
+      "classification": "RUNTIME-REQUIRED"
+    }
+  ],
+  "standards": [
+    {
+      "path": "README.md",
+      "sha": "d8e32f8f0c69196dc99d0c7d5456d5ab71ac8ccc"
+    },
+    {
+      "path": "PROJECT-INSTRUCTIONS.md",
+      "sha": "0414b52d29771c1f2597ef5de97952a83b5265f7"
+    },
+    {
+      "path": "DEVELOPMENT.md",
+      "sha": "78a8cdeb5a9961bf6dc02e466d0c83e6eb59010d"
+    },
+    {
+      "path": "REPOSITORY-ORGANIZATION.md",
+      "sha": "1b6e64cc4db462db33f6d5f68d0ef22d0afe8c7d"
+    },
+    {
+      "path": "MODULE-AUDIT-AND-BUILD.md",
+      "sha": "28150f049d545b65070fc711503491fe1d55e066"
+    },
+    {
+      "path": "VERSIONING.md",
+      "sha": "b353a1c4d2949ead2e17f84aae871c297f3ea627"
+    },
+    {
+      "path": "ARCHITECTURE.md",
+      "sha": "70b6bc17ae1f03312305f91e717ec4516deaf2be"
+    },
+    {
+      "path": "VALIDATION.md",
+      "sha": "db220cca67f4b7b439d5940e3a6eaa7698f9aca1"
+    },
+    {
+      "path": "FILE-NAMING.md",
+      "sha": "08fa47a663981f6725e5e7f46ec9e4e1d1072640"
+    },
+    {
+      "path": "UI-STANDARDS.md",
+      "sha": "49e14aac0e5b32bcea5f0c187c5884441cc9a721"
+    }
+  ],
+  "migration": [
+    {
+      "path": "STATUS.md",
+      "sha": "0af2fd3e215a17b8580b9e65728b6dbdb585f8bf"
+    },
+    {
+      "path": "ZFT-CONVERSION-ORDER.md",
+      "sha": "ea341c3befffd53e418dfe8a9c19a7f000a66669"
+    },
+    {
+      "path": "MIGRATION-PLAN.md",
+      "sha": "b8e3134fe798341c3723af127786a6b0ce9bb07d"
+    },
+    {
+      "path": "TEST-PLAN.md",
+      "sha": "1cf791c463319b91c50c7f1456450e08f4bcdbc3"
+    },
+    {
+      "path": "COMPATIBILITY-MATRIX.csv",
+      "sha": "cf7f475fd62be56a1406eaa73278b8fe902e2ece"
+    },
+    {
+      "path": "ZFT-MODULE-INVENTORY.csv",
+      "sha": "919e5956db59d390f28f8f7c45924b10731f0fcd"
+    }
+  ],
+  "sourceValidation": "Offline tests only; live permission serializer, clients and UI remain NOT TESTED",
+  "githubWrites": [],
+  "deployment": false,
+  "localParentArtifact": {
+    "version": "14.0.0-dev.1",
+    "archive": "zft-compendium-visibility-manager-v14.0.0-dev.1.zip",
+    "sha256": "3a1801a9811500c0512288b023dd73cc2caaa163fca3486d38f0c305b18b9154"
+  },
+  "optionalIntegrations": [
+    {
+      "id": "zft-tools",
+      "api": "registerTool(moduleId, tool)",
+      "remoteApiBaseCommit": "117fe21f8bde558287d57e9d6663e53eaf0ff8a7",
+      "localV14Version": "14.0.0-dev.1",
+      "localV14SourceSha256": "080e747ca0291fae28f2b6b0b4cbda5b94c78138dc38f0e295a533a5bcd1390e",
+      "required": false,
+      "gmOnly": true
+    }
+  ],
+  "optionalIntegrationValidation": {
+    "method": "Actual unchanged V14 Tools provider source and CVM candidate, with offline Foundry adapters",
+    "provider": "zft-tools",
+    "providerVersion": "14.0.0-dev.1",
+    "providerSourceSha256": "080e747ca0291fae28f2b6b0b4cbda5b94c78138dc38f0e295a533a5bcd1390e",
+    "candidateSourceSha256": "7584209f3b4500fd7327a087282c7e8f806a421db07a32dd1acff30ebabbc18d",
+    "cases": 5,
+    "pass": 5,
+    "fail": 0,
+    "liveAcceptance": "NOT TESTED",
+    "casesCovered": [
+      "GM registration/callback",
+      "player exclusion",
+      "idempotent upsert",
+      "organizer hidden preference",
+      "native late-registration reset refresh"
+    ]
+  }
+}
